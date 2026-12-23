@@ -338,6 +338,22 @@ struct Uint8x16
 };
 
 /**
+ * Compares 64 bytes with a value at once, for scanning with one bit per byte.
+ * @param data at least 64 readable bytes
+ * @param value vector holding the byte to find in every lane
+ * @return bit i set where data[i] equals value
+ */
+[[nodiscard]] inline uint64_t equalBits64(const uint8_t* data, const Uint8x16& value)
+{
+    const auto bits = [&](const size_t offset)
+    {
+        const __m128i block = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + offset));
+        return static_cast<uint64_t>(static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(block, value.m_block))));
+    };
+    return bits(0) | bits(16) << 16 | bits(32) << 32 | bits(48) << 48;
+}
+
+/**
  * Accumulates a byte-level checksum across multiple 16-byte blocks using
  * pairwise widening, deferring the final horizontal reduction until value()
  * is called.

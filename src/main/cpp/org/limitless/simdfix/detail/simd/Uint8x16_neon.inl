@@ -319,6 +319,26 @@ struct Uint8x16
 };
 
 /**
+ * Compares 64 bytes with a value at once, for scanning with one bit per byte.
+ * @param data at least 64 readable bytes
+ * @param value vector holding the byte to find in every lane
+ * @return bit i set where data[i] equals value
+ */
+[[nodiscard]] inline uint64_t equalBits64(const uint8_t* data, const Uint8x16& value)
+{
+    // Each matching lane keeps the bit for its place among 8; pairwise adds then
+    // gather 64 lanes into 8 bytes.
+    static constexpr uint8_t LaneBits[16] = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
+    const uint8x16_t bits = vld1q_u8(LaneBits);
+    const uint8x16_t block0 = vandq_u8(vceqq_u8(vld1q_u8(data), value.m_block), bits);
+    const uint8x16_t block1 = vandq_u8(vceqq_u8(vld1q_u8(data + 16), value.m_block), bits);
+    const uint8x16_t block2 = vandq_u8(vceqq_u8(vld1q_u8(data + 32), value.m_block), bits);
+    const uint8x16_t block3 = vandq_u8(vceqq_u8(vld1q_u8(data + 48), value.m_block), bits);
+    const uint8x16_t sum = vpaddq_u8(vpaddq_u8(block0, block1), vpaddq_u8(block2, block3));
+    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(sum, sum)), 0);
+}
+
+/**
  * Accumulates a byte-level checksum across multiple 16-byte blocks using
  * pairwise widening, deferring the final horizontal reduction until value()
  * is called.

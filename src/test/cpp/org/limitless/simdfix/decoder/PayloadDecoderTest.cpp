@@ -232,11 +232,11 @@ TEST(PayloadDecoder, BlockBoundaryFieldEndSpanningPreviousBlock)
 // correctly at one offset and lost its length at another, and neither showed up as
 // a parse failure. The fuzz suite only proves malformed input is never Success, so
 // nothing checked that a *valid* message tokenizes to the right positions and
-// lengths at every 16-byte alignment. This sweeps a message across all of them by
+// lengths at every 64-byte alignment. This sweeps a message across all of them by
 // growing a padding field, checking each field against the layout of its own bytes.
 TEST(PayloadDecoder, EveryAlignmentTokenizesToTheWireLayout)
 {
-    for (size_t pad = 0; pad <= 32; ++pad)
+    for (size_t pad = 0; pad <= 64; ++pad)
     {
         const std::string message = build({"35=0", "49=" + std::string(6 + pad, 'C'),
             "56=SEQUENCERNODE", "34=2", "52=20260703-12:00:00", "122=20260703-11:59:00"});
@@ -520,7 +520,7 @@ TEST(PayloadDecoder, DataFieldWithGarbledLengthDigitsIsNotSuccess)
 }
 
 // Parses a Logon carrying payload as XmlData(213), with a SenderCompID of pad
-// characters to move it within the 16-byte blocks, and checks the tokens are
+// characters to move it within the 64-byte blocks, and checks the tokens are
 // what data skipping yields.
 static void expectDataFieldSkipped(const std::string& payload, const size_t pad)
 {
@@ -550,7 +550,7 @@ static void expectDataFieldSkipped(const std::string& payload, const size_t pad)
 }
 
 // Bytes of a payload that look like fields are not. Shifting the message a byte at a time puts the length tag, its
-// value and the payload at every position within a 16-byte block.
+// value and the payload at every position within a 64-byte block.
 TEST(PayloadDecoder, DataFieldAtEveryBlockAlignment)
 {
     const std::vector<std::string> payloads{
@@ -561,7 +561,7 @@ TEST(PayloadDecoder, DataFieldAtEveryBlockAlignment)
     };
     for (const auto& payload : payloads)
     {
-        for (size_t pad = 1; pad <= 2 * Uint8x16::Size; ++pad)
+        for (size_t pad = 1; pad <= 64; ++pad)
         {
             expectDataFieldSkipped(payload, pad);
         }
@@ -580,7 +580,7 @@ TEST(PayloadDecoder, DataFieldRandomPayloads)
         {
             byte = Alphabet[random() % Alphabet.size()];
         }
-        expectDataFieldSkipped(payload, 1 + random() % Uint8x16::Size);
+        expectDataFieldSkipped(payload, 1 + random() % 64);
         if (HasFailure())
         {
             return;
@@ -654,7 +654,7 @@ TEST(PayloadDecoder, ReusedDecoderRandomMessages)
 
 TEST(PayloadDecoder, DigitsBeforeEqualsInValueAreNotATag)
 {
-    for (size_t pad = 0; pad <= Uint8x16::Size; ++pad)
+    for (size_t pad = 0; pad <= 64; ++pad)
     {
         const auto message = build({"35=D", "49=S", "56=T", "34=1",
             "58=" + std::string(pad, 'x') + "qty x44=99 y", "55=A"});

@@ -33,7 +33,7 @@ struct NoDataFields
 };
 
 /**
- * SIMD tokenizer for raw FIX message bytes. Scans the buffer 16 bytes at a
+ * SIMD tokenizer for raw FIX message bytes. Scans the buffer 64 bytes at a
  * time for field ends (SOH) and reads the tag that follows each one, filling a
  * fixed-size Field[] array (position + tag + length, no copies) and a
  * parallel tag array. Also validates BeginString, BodyLength, and the
@@ -60,6 +60,7 @@ class BasicPayloadDecoder
     static constexpr uint32_t RequiredFieldCount = 7;
     static constexpr uint32_t MessageFragmentLimit = 32;
     static constexpr uint32_t MaxTagDigits = 5;
+    static constexpr uint32_t BlockSize = 64; // bytes scanned at a time, one bit each in a uint64_t
     static constexpr uint32_t CheckSumTrailerLength = 7; // "10=nnn" SOH
     // Token positions are 16-bit, so no byte beyond this can be part of a message.
     static constexpr size_t MaxLength = std::numeric_limits<uint16_t>::max();
@@ -186,23 +187,27 @@ private:
     };
 
     /**
-     * Finds the SOH bytes in the 16-byte block at offset. The last block of the
-     * buffer is read as its last 16 bytes, so nothing beyond it is touched.
+     * Finds the SOH bytes in the block at offset. The last block of the buffer
+     * is read as its last BlockSize bytes, or from a copy if the buffer is
+     * shorter than a block, so nothing beyond the buffer is touched.
      * @param data raw message bytes
-     * @param length number of bytes at data, at least 16
+     * @param length number of bytes at data
      * @param offset start of the block, less than length
-     * @return nibble mask (see Uint8x16::toUint64); nibble 0 is the byte at offset
+     * @return bit i set where the byte at offset + i is a SOH
      */
     [[nodiscard]] static uint64_t fieldEndFlags(const data_t* data, const position_t length, const position_t offset)
     {
-        Uint8x16 block;
-        if (offset + Uint8x16::Size <= length) [[likely]]
+        if (offset + BlockSize <= length) [[likely]]
         {
-            block.load(data + offset);
-            return Uint8x16{block == FieldEndsBlock}.toUint64();
+            return equalBits64(data + offset, FieldEndsBlock);
         }
-        block.load(data + length - Uint8x16::Size);
-        return Uint8x16{block == FieldEndsBlock}.toUint64() >> (4 * (offset + Uint8x16::Size - length));
+        if (length >= BlockSize) [[likely]]
+        {
+            return equalBits64(data + length - BlockSize, FieldEndsBlock) >> (offset + BlockSize - length);
+        }
+        data_t padded[BlockSize]{};
+        std::memcpy(padded, data, length);
+        return equalBits64(padded, FieldEndsBlock);
     }
 
     /**
@@ -262,15 +267,15 @@ private:
         uint64_t flags = 0;
         const auto seek = [&](const position_t position)
         {
-            offset = position / Uint8x16::Size * Uint8x16::Size;
-            flags = fieldEndFlags(data, length, offset) & (~0ULL << (4 * (position - offset)));
+            offset = position / BlockSize * BlockSize;
+            flags = fieldEndFlags(data, length, offset) & (~0ULL << (position - offset));
         };
         seek(ProtocolLength + 2);
         while (true)
         {
             if (flags == 0)
             {
-                offset += Uint8x16::Size;
+                offset += BlockSize;
                 if (offset >= length)
                 {
                     break;
@@ -278,9 +283,8 @@ private:
                 flags = fieldEndFlags(data, length, offset);
                 continue;
             }
-            const auto bit = std::countr_zero(flags);
-            flags &= ~(0xFULL << bit);
-            const position_t fieldEnd = offset + (static_cast<uint32_t>(bit) >> 2);
+            const position_t fieldEnd = offset + static_cast<position_t>(std::countr_zero(flags));
+            flags &= flags - 1;
 
             uint32_t digits;
             const auto tag = tagAt(data, length, fieldEnd + 1, digits);

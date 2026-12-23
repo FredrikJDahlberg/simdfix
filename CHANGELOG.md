@@ -90,9 +90,9 @@ Breaking changes come with the steps to migrate.
 
 ### Performance
 
-- Decoding is faster than before the scanner was rewritten: 16-21% for tokenizing alone, 7-21% with
-  getters, and over 40% on a mix of different messages (Apple M1 Pro). Data fields are skipped by
-  default at no extra scan.
+- Decoding is faster than before the scanner was rewritten: 22-27% for tokenizing alone, 11-24% with
+  getters, and over 55% on a mix of different messages (Apple M1 Pro). Field ends are found 64 bytes at
+  a time, and data fields are skipped by default at no extra scan.
 
 ## [0.1.0] - 2026-09-25
 

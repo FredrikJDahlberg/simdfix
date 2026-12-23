@@ -4,6 +4,8 @@
 
 #include <bit>
 
+#include <vector>
+
 #include <gtest/gtest.h>
 #include "org/limitless/simdfix/detail/simd/Uint8x16.hpp"
 
@@ -12,6 +14,29 @@ using namespace org::limitless::simdfix::detail::simd;
 static void extract(const Uint8x16& v, uint8_t (&out)[16])
 {
     v.get(0, out);
+}
+
+TEST(Uint8x16, EqualBits64)
+{
+    const Uint8x16 value{static_cast<uint8_t>(1)};
+    // Exact size, so that ASan sees a read past the 64 bytes.
+    std::vector<uint8_t> data(64, 0);
+    EXPECT_EQ(0U, equalBits64(data.data(), value));
+    uint64_t expected = 0;
+    for (size_t i = 0; i < data.size(); ++i)
+    {
+        data[i] = 1;
+        EXPECT_EQ(1ULL << i, equalBits64(data.data(), value)) << "byte " << i;
+        data[i] = i % 3 == 0 ? 0x81 : 0xff;
+        EXPECT_EQ(0U, equalBits64(data.data(), value)) << "byte " << i;
+        data[i] = 0;
+    }
+    for (size_t i = 0; i < data.size(); i += 1 + i % 5)
+    {
+        data[i] = 1;
+        expected |= 1ULL << i;
+    }
+    EXPECT_EQ(expected, equalBits64(data.data(), value));
 }
 
 TEST(Uint8x16, BroadcastLoadStore)
