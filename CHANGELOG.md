@@ -75,6 +75,9 @@ Breaking changes come with the steps to migrate.
 
 - Nested repeating groups: a nested group was read from the first outer entry whatever the current
   one was, and an outer entry's fields read wrongly once its nested group had been iterated.
+- A repeating group whose count is higher than its number of entries was read past the end of the
+  message, and out of bounds. The missing entries now read as empty, and iteration ends early if the
+  message cannot hold as many as `count()`, the number the sender claimed.
 - `encoder/ResendEncoder.hpp` is compiled by the header check.
 - A message with more than `MaxFields` fields wrote past the decoder's token array. It is now refused
   with the new `Result::TooManyFields`.

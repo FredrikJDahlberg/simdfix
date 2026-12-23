@@ -5,6 +5,9 @@
 #ifndef SIMD_FIX_GROUP_DECODER_HPP
 #define SIMD_FIX_GROUP_DECODER_HPP
 
+#include <algorithm>
+#include <cstdint>
+
 #include "../detail/parser/FieldDecoder.hpp"
 
 namespace org::limitless::simdfix::decoder {
@@ -26,10 +29,12 @@ class GroupDecoder
 {
 private:
     uint32_t m_count{};
+    uint32_t m_limit{}; // of m_repeat: m_count, or fewer if the message is too short for them
     uint32_t m_repeat{};
     uint16_t m_delim{};
-    uint32_t m_offset{};
-    uint32_t m_next{};
+    int32_t m_offset{};
+    int32_t m_next{};
+    int32_t m_end{}; // of the enclosing entry, or of the message
     int32_t m_depth{};
 
 protected:
@@ -70,7 +75,8 @@ public:
      * Locates the NumInGroup count field for Tag within the enclosing scope
      * and resets iteration. The tag immediately following it is taken as the
      * group's delimiter (first field of each repeating entry). An absent group
-     * reads as empty: count() is 0 and hasNext() is false.
+     * reads as empty: count() is 0 and hasNext() is false. The count is only the
+     * sender's claim: entries that are not in the message read as empty.
      * @tparam Tag NumInGroup tag number for this group
      * @param depth nesting depth: 0 for a group in the message, or the enclosing
      *        group's childDepth() for a nested one
@@ -82,20 +88,25 @@ public:
         m_depth = depth;
         m_decoder.truncateGroupScopes(m_depth);
         m_count = 0;
+        m_limit = 0;
         m_repeat = 0;
         m_offset = 0;
         const auto [begin, end] = m_decoder.groupScope();
+        m_end = end;
+        m_next = end;
         const auto* field = m_decoder.find(begin, static_cast<uint16_t>(Tag), end);
         if (m_decoder.indexOf(field) < end)
         {
             m_offset = m_decoder.indexOf(field);
             const auto count = m_decoder.convertToUint32(field);
             m_count = count.value_or(0);
-            m_delim = m_decoder.fieldAt(m_offset + 1).m_tag;
+            // An entry has at least one field, which bounds a loop over a false count.
+            m_limit = std::min(m_count, static_cast<uint32_t>(end - m_offset - 1));
             // Locate the first entry's delimiter once; next() consumes this and
             // each entry's end becomes the following entry's start.
-            if (m_count > 0)
+            if (m_limit > 0)
             {
+                m_delim = m_decoder.fieldAt(m_offset + 1).m_tag;
                 m_next = nextGroupOffset();
             }
         }
@@ -103,11 +114,12 @@ public:
     }
 
     /**
-     * @return true if there are more entries to iterate via next()
+     * @return true if there are more entries to iterate via next(). If count() is higher
+     *         than the number of entries in the message, those missing are empty
      */
     [[nodiscard]] bool hasNext() const
     {
-        return m_repeat < m_count;
+        return m_repeat < m_limit;
     }
 
     /**
@@ -117,6 +129,7 @@ public:
      * cached end (or the first delimiter from wrap()), so only a single
      * delimiter scan per entry is needed to find the end. If the scope cannot
      * be entered (nesting deeper than MaxGroupDepth), iteration ends instead.
+     * Past the last entry, the scope is empty.
      */
     void next()
     {
@@ -126,6 +139,7 @@ public:
         if (!m_decoder.pushGroupScope(m_offset, m_next)) [[unlikely]]
         {
             m_count = 0;
+            m_limit = 0;
             m_repeat = 0;
             return;
         }
@@ -143,12 +157,14 @@ public:
             m_decoder.truncateGroupScopes(m_depth);
         }
         m_count = 0;
+        m_limit = 0;
         m_repeat = 0;
         m_offset = 0;
     }
 
     /**
-     * @return the NumInGroup value from the most recent wrap()
+     * @return the NumInGroup value from the most recent wrap(), which may be more
+     *         than the entries in the message
      */
     [[nodiscard]] uint32_t count() const
     {
@@ -165,9 +181,11 @@ private:
      */
     [[nodiscard]] int32_t nextGroupOffset() const
     {
-        const auto outerEnd = m_decoder.groupScope().end;
-        const auto end = m_decoder.find(m_offset + 1, m_delim, outerEnd);
-        return m_decoder.indexOf(end);
+        if (m_offset + 1 >= m_end)
+        {
+            return m_end;
+        }
+        return m_decoder.indexOf(m_decoder.find(m_offset + 1, m_delim, m_end));
     }
 };
 
