@@ -11,6 +11,8 @@ Breaking changes come with the steps to migrate.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Breaking
 
 - **`simdifx` is now `simdfix`** in every path and namespace: headers are included as
