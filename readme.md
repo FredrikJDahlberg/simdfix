@@ -266,7 +266,7 @@ Always use a Release build — Debug builds include AddressSanitizer and coverag
 
 Available benchmarks: `logon-cold`, `logon-hot`, `logon-getters`, `logon-groups`, `logon-data`, `logon-encode`, `nos-hot`, `nos-getters`, `nos-encode`, `er-hot`, `er-getters`, `er-encode`, or `all` (default).
 
-### Results (Apple M4, Release build)
+### Results (Apple M1 Pro, Release build)
 
 | Benchmark | Message Size | Throughput | Latency |
 |-----------|-------------|-----------|---------|
