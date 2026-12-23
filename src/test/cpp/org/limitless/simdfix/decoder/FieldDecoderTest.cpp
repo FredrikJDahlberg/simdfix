@@ -2,6 +2,13 @@
 // Created by Fredrik Dahlberg on 2026-06-14.
 //
 
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #include "org/limitless/simdfix/generated/messages/FixMessageDecoders.hpp"
@@ -317,6 +324,162 @@ TEST(FieldDecoder, GetInt32MissingField)
     const auto required = field.getInt32<9999, true, RecordType::Message>();
     EXPECT_FALSE(optional.has_value());
     EXPECT_EQ(Result::RequiredFieldMissing, required.error());
+}
+
+// The straightforward parse that convertToFixedDecimal must agree with:
+// [-]digits[.digits], where at least one digit is on each side of a point.
+static std::optional<utils::FixedDecimal> referenceDecimal(const std::string& text)
+{
+    const bool negative = text.starts_with('-');
+    const auto value = text.substr(negative ? 1 : 0);
+    const auto point = value.find('.');
+    const auto whole = value.substr(0, point);
+    const auto fraction = point == std::string::npos ? std::string{} : value.substr(point + 1);
+    const auto isNumber = [](const std::string& digits)
+    {
+        return !digits.empty() && std::ranges::all_of(digits, [](const char c) { return c >= '0' && c <= '9'; });
+    };
+    if (!isNumber(whole) || (point != std::string::npos && !isNumber(fraction)))
+    {
+        return std::nullopt;
+    }
+    const auto mantissa = std::stoll(whole + fraction);
+    return utils::FixedDecimal{negative ? -mantissa : mantissa, -static_cast<int32_t>(fraction.size())};
+}
+
+// A decoder over "8=FIX...|44=<value>|10=..." in a buffer of exactly that size, so
+// that ASan sees a read past it, with a point in the field in front of the value.
+template <typename Check>
+static void withValue(const std::string& value, Check check)
+{
+    const std::string before = "8=FIXT.1.1" SOH "9=5" SOH "6=1.5" SOH "44=";
+    const std::string message = before + value + SOH "10=000" SOH;
+    const std::vector<uint8_t> data(message.begin(), message.end());
+    std::array fields{Field{static_cast<uint16_t>(before.size()), 44, static_cast<uint16_t>(value.size())}};
+    std::array<uint16_t, 1> tags{44};
+    check(FieldDecoder{data, fields, tags, 1});
+}
+
+TEST(FieldDecoder, FixedDecimalsOfEveryShape)
+{
+    // Every number of digits on each side of the point, across the limits of the fast path.
+    for (size_t whole = 0; whole <= 10; ++whole)
+    {
+        for (size_t fraction = 0; fraction <= 10; ++fraction)
+        {
+            for (const std::string sign : {"", "-"})
+            {
+                const std::string digits = "9182736450" "9182736450";
+                for (const auto& value : {sign + digits.substr(0, whole) + "." + digits.substr(whole, fraction),
+                                          sign + digits.substr(0, whole)})
+                {
+                    if (value.empty() || value.size() > utils::MaxDecimalChars || whole + fraction > 18)
+                    {
+                        continue;
+                    }
+                    const auto expected = referenceDecimal(value);
+                    withValue(value, [&](const FieldDecoder& decoder)
+                    {
+                        const auto actual = decoder.getFixedDecimal<44, true, RecordType::Message>();
+                        ASSERT_EQ(expected.has_value(), actual.has_value()) << value;
+                        if (expected)
+                        {
+                            EXPECT_EQ(expected->mantissa(), actual.value().mantissa()) << value;
+                        }
+                        else
+                        {
+                            EXPECT_EQ(Result::InvalidValue, actual.error()) << value;
+                        }
+                    });
+                }
+            }
+        }
+    }
+}
+
+TEST(FieldDecoder, NumbersWithAnyOtherByteAreInvalid)
+{
+    for (const std::string valid : {"7", "1234567", "12345678", "1234567890"})
+    {
+        for (size_t i = 0; i < valid.size(); ++i)
+        {
+            for (int byte = 0; byte < 256; ++byte)
+            {
+                auto value = valid;
+                value[i] = static_cast<char>(byte);
+                const bool isDigit = byte >= '0' && byte <= '9';
+                withValue(value, [&](const FieldDecoder& decoder)
+                {
+                    const auto actual = decoder.getUint32<44, true, RecordType::Message>();
+                    if (!isDigit)
+                    {
+                        ASSERT_FALSE(actual.has_value()) << value << " byte " << byte;
+                        EXPECT_EQ(Result::InvalidValue, actual.error());
+                    }
+                    else if (std::stoull(value) <= std::numeric_limits<uint32_t>::max())
+                    {
+                        ASSERT_TRUE(actual.has_value()) << value;
+                        EXPECT_EQ(std::stoull(value), actual.value());
+                    }
+                });
+            }
+        }
+    }
+    for (const std::string valid : {"1234.5678", "12345678.12345678", "123456789.5"})
+    {
+        for (size_t i = 0; i < valid.size(); ++i)
+        {
+            for (int byte = 0; byte < 256; ++byte)
+            {
+                auto value = valid;
+                value[i] = static_cast<char>(byte);
+                const auto expected = referenceDecimal(value);
+                withValue(value, [&](const FieldDecoder& decoder)
+                {
+                    const auto actual = decoder.getFixedDecimal<44, true, RecordType::Message>();
+                    ASSERT_EQ(expected.has_value(), actual.has_value()) << value << " byte " << byte;
+                    if (expected)
+                    {
+                        EXPECT_EQ(expected->mantissa(), actual.value().mantissa()) << value;
+                    }
+                });
+            }
+        }
+    }
+}
+
+TEST(TagIndex, FirstTokenOfEachTag)
+{
+    // 44 is there twice, 38 not at all, and 5001 and 65535 are beyond the lookup table.
+    std::vector<uint16_t> tags{8, 9, 35, 44, 1, 65535, 44, 5001, 2047, 0, 5001, 10};
+    TagIndex<44, 38, 5001, 2047, 65535, 10> index;
+    EXPECT_EQ(-1, index.at<44>());
+    index.build(tags, static_cast<int32_t>(tags.size()));
+    EXPECT_EQ(3, index.at<44>());
+    EXPECT_EQ(-1, index.at<38>());
+    EXPECT_EQ(7, index.at<5001>());
+    EXPECT_EQ(8, index.at<2047>());
+    EXPECT_EQ(5, index.at<65535>());
+    EXPECT_EQ(11, index.at<10>());
+
+    TagIndex<44, 10> partial;
+    partial.build(tags, 3);
+    EXPECT_EQ(-1, partial.at<44>());
+    EXPECT_EQ(-1, partial.at<10>());
+
+    TagIndex<5001> userDefinedOnly;
+    userDefinedOnly.build(tags, static_cast<int32_t>(tags.size()));
+    EXPECT_EQ(7, userDefinedOnly.at<5001>());
+}
+
+TEST(TagIndex, LongestMessage)
+{
+    std::vector<uint16_t> tags(256, 7);
+    tags.back() = 44;
+    TagIndex<7, 44> index;
+    index.build(tags, 256);
+    EXPECT_EQ(0, index.at<7>());
+    EXPECT_EQ(255, index.at<44>());
 }
 
 }

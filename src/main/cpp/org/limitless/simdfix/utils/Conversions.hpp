@@ -241,7 +241,28 @@ inline constexpr uint32_t MaxDecimalChars = 20;
     const uint64_t digits = sub & 0x7F7F7F7F7F7F7F7FULL;
     const uint64_t above = (digits + 0x7676767676767676ULL) & 0x8080808080808080ULL;
     const uint64_t mask = length < 8 ? (1ULL << (length * 8)) - 1 : ~0ULL;
-    return ((below | above) & mask) == 0;
+    return ((below | above | (word & 0x8080808080808080ULL)) & mask) == 0;
+}
+
+/**
+ * Checks and parses up to 8 ASCII digits at once. Reads the 8 bytes that end
+ * with the last digit, so it never reads past the digits.
+ * @param end just past the last digit; the 8 bytes before it must be readable
+ * @param length number of digits, 1-8
+ * @param value receives the parsed value; unspecified if the result is false
+ * @return true if every byte is a digit
+ */
+[[nodiscard]] inline bool parseDigits(const uint8_t* end, const uint32_t length, uint32_t& value)
+{
+    uint64_t word;
+    std::memcpy(&word, end - sizeof(word), sizeof(word));
+    // The bytes before the first digit become zeros.
+    word = (word ^ AsciiZeros) & (~0ULL << (8 * (sizeof(word) - length)));
+    const uint64_t invalid = ((word + 0x7676767676767676ULL) | word) & 0x8080808080808080ULL;
+    word = word * 10 + (word >> 8);
+    word = ((word & SwarMask) * SwarFactor1 + (word >> 16 & SwarMask) * SwarFactor2) >> 32;
+    value = static_cast<uint32_t>(word);
+    return invalid == 0;
 }
 
 /**

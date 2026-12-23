@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "org/limitless/simdfix/detail/Tokens.hpp"
+#include "org/limitless/simdfix/detail/parser/TagIndex.hpp"
 #include "org/limitless/simdfix/detail/simd/LinearSearch.hpp"
 #include "org/limitless/simdfix/utils/Conversions.hpp"
 
@@ -152,6 +153,16 @@ public:
             return unexpected{Result::InvalidLength};
         }
         const auto* digits = m_data.data() + field->m_position;
+        const uint32_t end = field->m_position + field->m_length;
+        if (field->m_length <= sizeof(uint64_t) && end >= sizeof(uint64_t)) [[likely]]
+        {
+            uint32_t value;
+            if (!utils::parseDigits(m_data.data() + end, field->m_length, value))
+            {
+                return unexpected{Result::InvalidValue};
+            }
+            return value;
+        }
         if (!utils::isDigits(digits, field->m_length))
         {
             return unexpected{Result::InvalidValue};
@@ -207,105 +218,125 @@ public:
     }
 
     /**
+     * @param word 8 characters
+     * @return the number of characters after the last '.', or 8 if there is none
+     */
+    [[nodiscard]] static uint32_t charsAfterPoint(uint64_t word)
+    {
+        // Exact in every byte, as nothing carries from one to the next; the usual
+        // zero-byte test (see findByte) is exact only up to the first match.
+        constexpr uint64_t Low7 = 0x7F7F7F7F7F7F7F7FULL;
+        word ^= 0x2E2E2E2E2E2E2E2EULL;
+        const uint64_t points = ~(((word & Low7) + Low7) | word | Low7);
+        return static_cast<uint32_t>(std::countl_zero(points)) >> 3;
+    }
+
+    /**
      * Parses the ASCII digits of a token, with an optional leading '-' and an
      * optional decimal point, as a FixedDecimal. Validates length and content.
+     * Handles values with at most 8 digits on each side of the point here, as
+     * nearly all prices and quantities have, and leaves others to convertToLongDecimal.
      * @param field field whose bytes are the digits to convert
      * @return parsed value, or InvalidLength/InvalidValue on bad input
      */
     [[nodiscard]] FixedDecimalResult convertToFixedDecimal(const Field* field) const
     {
+        constexpr uint32_t WordSize = sizeof(uint64_t);
+        constexpr uint32_t MaxShortLength = 2 * WordSize + 1;
+        constexpr uint64_t Scale = utils::PowersOf10_64[WordSize]; // FixedDecimal's
+        const auto* data = m_data.data() + field->m_position;
+        const auto* end = data + field->m_length;
+        // Everything is read backwards from the end, as the start of the message is in front.
+        if (field->m_length == 0 || field->m_length > MaxShortLength ||
+            field->m_position + field->m_length < MaxShortLength) [[unlikely]]
+        {
+            return convertToLongDecimal(field);
+        }
+        const bool negative = data[0] == '-';
+        const uint32_t length = field->m_length - (negative ? 1 : 0);
+
+        uint64_t word;
+        std::memcpy(&word, end - WordSize, WordSize);
+        uint32_t fractionDigits = charsAfterPoint(word);
+        if (fractionDigits == WordSize)
+        {
+            std::memcpy(&word, end - 2 * WordSize, WordSize);
+            fractionDigits += charsAfterPoint(word);
+        }
+
+        uint64_t mantissa;
+        if (fractionDigits >= length)
+        {   // no point, or one in front of the value
+            uint32_t whole;
+            if (length == 0 || length > WordSize) [[unlikely]]
+            {
+                return convertToLongDecimal(field);
+            }
+            if (!utils::parseDigits(end, length, whole)) [[unlikely]]
+            {
+                return unexpected{Result::InvalidValue};
+            }
+            mantissa = whole * Scale;
+        }
+        else
+        {
+            const uint32_t wholeDigits = length - fractionDigits - 1;
+            if (wholeDigits - 1 >= WordSize || fractionDigits - 1 >= WordSize) [[unlikely]]
+            {   // none, or more than 8
+                return convertToLongDecimal(field);
+            }
+            uint32_t whole;
+            uint32_t fraction;
+            const bool wholeValid = utils::parseDigits(end - fractionDigits - 1, wholeDigits, whole);
+            const bool fractionValid = utils::parseDigits(end, fractionDigits, fraction);
+            if (!wholeValid || !fractionValid) [[unlikely]]
+            {
+                return unexpected{Result::InvalidValue};
+            }
+            mantissa = whole * Scale + fraction * utils::PowersOf10_64[WordSize - fractionDigits];
+        }
+        const auto value = static_cast<int64_t>(mantissa);
+        return utils::FixedDecimal{negative ? -value : value};
+    }
+
+    /**
+     * convertToFixedDecimal for values of any length, digit by digit. Not inlined,
+     * so that the common case does not save registers for it.
+     * @param field field whose bytes are the digits to convert
+     * @return parsed value, or InvalidLength/InvalidValue on bad input
+     */
+    [[nodiscard, gnu::noinline]] FixedDecimalResult convertToLongDecimal(const Field* field) const
+    {
         if (field->m_length == 0 || field->m_length > utils::MaxDecimalChars)
         {
             return unexpected{Result::InvalidLength};
         }
-        const uint8_t* digits = m_data.data() + field->m_position;
-        uint32_t start = 0;
-        bool negative = false;
-        if (digits[0] == '-')
+        const auto* data = m_data.data() + field->m_position;
+        const bool negative = data[0] == '-';
+        int64_t mantissa = 0;
+        int32_t exponent = 0;
+        bool hasPoint = false;
+        uint32_t digits = 0;  // since the start or the point
+        for (uint32_t i = negative ? 1 : 0; i < field->m_length; ++i)
         {
-            negative = true;
-            start = 1;
-        }
-
-        const uint32_t len = field->m_length - start;
-        if (len == 0)
-        {
-            return unexpected{Result::InvalidValue};
-        }
-        const auto* valueDigits = digits + start;
-        uint32_t dotPos = len;
-        for (uint32_t i = 0; i < len; ++i)
-        {
-            if (valueDigits[i] == '.')
+            const uint8_t ch = data[i];
+            if (ch == '.' && !hasPoint && digits != 0)
             {
-                dotPos = i;
-                break;
+                hasPoint = true;
+                exponent = -static_cast<int32_t>(field->m_length - i - 1);
+                digits = 0;
+                continue;
             }
-        }
-        if (dotPos < len)
-        {
-            const uint32_t after = len - dotPos - 1;
-            if (dotPos == 0 || after == 0 ||
-                !utils::isDigits(valueDigits, dotPos) ||
-                !utils::isDigits(valueDigits + dotPos + 1, after))
+            if (ch < '0' || ch > '9')
             {
                 return unexpected{Result::InvalidValue};
             }
+            mantissa = mantissa * 10 + (ch - '0');
+            ++digits;
         }
-        else if (!utils::isDigits(valueDigits, len))
+        if (digits == 0)
         {
             return unexpected{Result::InvalidValue};
-        }
-
-        const bool padded = m_data.size() >= field->m_position + start + sizeof(uint64_t);
-        if (!std::is_constant_evaluated() && padded && len <= 8)
-        {
-            uint64_t raw;
-            std::memcpy(&raw, valueDigits, sizeof(uint64_t));
-            int32_t exponent = 0;
-            uint32_t digitCount = len;
-            if (dotPos < len)
-            {
-                exponent = -static_cast<int32_t>(len - dotPos - 1);
-                const uint64_t lowerMask = (1ULL << (dotPos * 8)) - 1;
-                raw = (raw & lowerMask) | ((raw >> 8) & ~lowerMask);
-                --digitCount;
-            }
-            const uint32_t shift = (sizeof(uint64_t) - digitCount) * 8;
-            raw = (raw << shift) | (utils::AsciiZeros & ((1ULL << shift) - 1));
-            raw -= utils::AsciiZeros;
-            raw = raw * 10 + (raw >> 8);
-            auto mantissa = static_cast<int64_t>(
-                ((raw & utils::SwarMask) * utils::SwarFactor1 +
-                 (raw >> 16 & utils::SwarMask) * utils::SwarFactor2) >> 32);
-            return utils::FixedDecimal{negative ? -mantissa : mantissa, exponent};
-        }
-
-        if (!std::is_constant_evaluated() && dotPos < len && dotPos <= 8)
-        {
-            const uint32_t fracDigits = len - dotPos - 1;
-            if (fracDigits <= 8)
-            {
-                const bool fracPadded = m_data.size() >= field->m_position + start + dotPos + 1 + sizeof(uint64_t);
-                const auto intPart = static_cast<int64_t>(utils::asciiToUint64(valueDigits, dotPos, padded));
-                const auto fracPart = static_cast<int64_t>(utils::asciiToUint64(valueDigits + dotPos + 1, fracDigits, fracPadded));
-                auto mantissa = intPart * static_cast<int64_t>(utils::PowersOf10_64[fracDigits]) + fracPart;
-                const auto exponent = -static_cast<int32_t>(fracDigits);
-                return utils::FixedDecimal{negative ? -mantissa : mantissa, exponent};
-            }
-        }
-
-        int64_t mantissa = 0;
-        int32_t exponent = 0;
-        for (uint32_t i = start; i < field->m_length; ++i)
-        {
-            const uint8_t ch = digits[i];
-            if (ch == '.')
-            {
-                exponent = -static_cast<int32_t>(field->m_length - i - 1);
-                continue;
-            }
-            mantissa = mantissa * 10 + (ch - '0');
         }
         return utils::FixedDecimal{negative ? -mantissa : mantissa, exponent};
     }
@@ -430,6 +461,17 @@ public:
         {
             return simd::find(m_tags.data(), m_size, Tag);
         }
+    }
+
+    /**
+     * Finds the message's fields for the getters that take a pre-found index.
+     * @tparam Tags tag numbers to find
+     * @param index receives the index of the first token with each tag
+     */
+    template <uint16_t... Tags>
+    void indexTags(TagIndex<Tags...>& index) const
+    {
+        index.build(m_tags, m_size);
     }
 
     /**

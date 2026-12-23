@@ -88,14 +88,16 @@ Breaking changes come with the steps to migrate.
 - A few complete messages were reported as `MessageFragment`, and some incomplete ones as
   `InvalidCheckSumTag`.
 - Generated decoders lost fields after the 128th in a message.
-- Integer and decimal getters accepted values with non-digits after the 8th digit.
+- Integer and decimal getters accepted values with non-digits after the 8th digit, and the bytes 0xB0-0xB9
+  as digits.
 - `parse()` misread the length of a buffer of 64 KiB or more.
 
 ### Performance
 
-- Decoding is faster than before the scanner was rewritten: 22-27% for tokenizing alone, 11-24% with
+- Decoding is faster than before the scanner was rewritten: 22-28% for tokenizing alone, 19-29% with
   getters, and over 55% on a mix of different messages (Apple M1 Pro). Field ends are found 64 bytes at
-  a time, and data fields are skipped by default at no extra scan.
+  a time, data fields are skipped by default at no extra scan, and a message's fields are found in one
+  pass over its tags instead of a search for each. Regenerate the decoders to get the last of these.
 - Encoding is 41-52% faster (Apple M1 Pro), with the same output: numbers, decimals and times are
   written eight digits at a time.
 

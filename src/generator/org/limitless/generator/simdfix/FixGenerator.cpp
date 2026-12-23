@@ -758,23 +758,21 @@ static void generateStructFields(std::ostream& out, const Record& record, const 
 
     if (codec == "Decoder" && record.m_parent == RecordType::Message)
     {
-        bool first = true;
+        std::string tags;
         for (const auto& field : record.m_fields)
         {
             if (isCacheableField(field))
             {
-                if (!hasPrivate && first)
-                {
-                    out << "private:\n";
-                    hasPrivate = true;
-                }
-                first = false;
-                out << std::format("    int16_t m_{}Index{{-1}};\n", uncap(field.m_name));
+                tags += std::format("{}{}", tags.empty() ? "" : ", ", field.m_tag);
             }
         }
-        if (!first)
+        if (!tags.empty())
         {
-            out << "\n";
+            if (!hasPrivate)
+            {
+                out << "private:\n";
+            }
+            out << std::format("    TagIndex<{}> m_index;\n\n", tags);
         }
     }
 }
@@ -841,32 +839,32 @@ static void generateGetters(std::ostream& out, const Record& record)
             out << "    {\n";
             if (record.m_parent == RecordType::Message && isCacheableField(field))
             {
-                const auto memberName = uncap(field.m_name);
+                const auto index = std::format("m_index.at<{}>()", field.m_tag);
                 const auto optional = field.m_presence != Presence::Required;
                 if (optional)
                 {
-                    out << std::format("        if (m_{}Index < 0)\n", memberName);
+                    out << std::format("        if ({} < 0)\n", index);
                     out << "        {\n";
                     out << "            return unexpected{Result::Success};\n";
                     out << "        }\n";
                 }
                 if (field.m_category == Category::Enum)
                 {
-                    out << std::format("        return m_decoder.enumAt<{}>(m_{}Index);\n",
-                                       field.m_type, memberName);
+                    out << std::format("        return m_decoder.enumAt<{}>({});\n",
+                                       field.m_type, index);
                 }
                 else if (field.m_category == Category::UTCTimeOnly)
                 {
-                    out << std::format("        return m_decoder.timeOnlyAt(m_{}Index);\n", memberName);
+                    out << std::format("        return m_decoder.timeOnlyAt({});\n", index);
                 }
                 else if (field.m_category == Category::UTCDateOnly)
                 {
-                    out << std::format("        return m_decoder.dateOnlyAt(m_{}Index);\n", memberName);
+                    out << std::format("        return m_decoder.dateOnlyAt({});\n", index);
                 }
                 else
                 {
-                    out << std::format("        return m_decoder.valueAt<{}>(m_{}Index);\n",
-                                       fieldReturnType(field), memberName);
+                    out << std::format("        return m_decoder.valueAt<{}>({});\n",
+                                       fieldReturnType(field), index);
                 }
             }
             else
@@ -1028,6 +1026,10 @@ static void generateCheckRequired(std::ostream& out, const Record& record)
 
     out << "    [[nodiscard]] Result validate()\n";
     out << "    {\n";
+    if (std::ranges::any_of(record.m_fields, isCacheableField))
+    {
+        out << "        m_decoder.indexTags(m_index);\n";
+    }
 
     for (const auto& field : record.m_fields)
     {
@@ -1035,12 +1037,10 @@ static void generateCheckRequired(std::ostream& out, const Record& record)
         {
             continue;
         }
-        const auto memberName = uncap(field.m_name);
+        const auto index = std::format("m_index.at<{}>()", field.m_tag);
         const auto errorCode = headerErrorCode(field.m_tag);
         const auto resultName = errorCode.empty() ? "RequiredFieldMissing" : std::string{errorCode};
-        out << std::format("        m_{}Index = static_cast<int16_t>(m_decoder.findIndex<{}, RecordType::Message>());\n",
-                           memberName, field.m_tag);
-        out << std::format("        if (m_{}Index < 0)\n", memberName);
+        out << std::format("        if ({} < 0)\n", index);
         out << "        {\n";
         out << std::format("            m_lastFailedTag = {};\n", field.m_tag);
         out << std::format("            return Result::{};\n", resultName);
@@ -1051,7 +1051,7 @@ static void generateCheckRequired(std::ostream& out, const Record& record)
         // length check here would pre-empt that with a less specific one.
         if (hasLengthLimit(field.m_category) && field.m_length > 0 && errorCode.empty())
         {
-            out << std::format("        if (m_decoder.lengthAt(m_{}Index) > {})\n", memberName, field.m_length);
+            out << std::format("        if (m_decoder.lengthAt({}) > {})\n", index, field.m_length);
             out << "        {\n";
             out << std::format("            m_lastFailedTag = {};\n", field.m_tag);
             out << "            return Result::InvalidLength;\n";
@@ -1065,13 +1065,11 @@ static void generateCheckRequired(std::ostream& out, const Record& record)
         {
             continue;
         }
-        const auto memberName = uncap(field.m_name);
-        out << std::format("        m_{}Index = static_cast<int16_t>(m_decoder.findIndex<{}, RecordType::Message>());\n",
-                           memberName, field.m_tag);
+        const auto index = std::format("m_index.at<{}>()", field.m_tag);
         if (hasLengthLimit(field.m_category) && field.m_length > 0)
         {
-            out << std::format("        if (m_{}Index >= 0 && m_decoder.lengthAt(m_{}Index) > {})\n",
-                               memberName, memberName, field.m_length);
+            out << std::format("        if ({} >= 0 && m_decoder.lengthAt({}) > {})\n",
+                               index, index, field.m_length);
             out << "        {\n";
             out << std::format("            m_lastFailedTag = {};\n", field.m_tag);
             out << "            return Result::InvalidLength;\n";

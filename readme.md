@@ -268,25 +268,25 @@ Available benchmarks: `logon-cold`, `logon-hot`, `logon-getters`, `logon-groups`
 
 ### Results (Apple M1 Pro, Release build)
 
-Medians of five runs on 2026-12-23, on one core. Decode is tokenizing and validation alone; getters,
+Medians of three runs on 2026-12-23, on one core. Decode is tokenizing and validation alone; getters,
 groups and data also read the fields. Mixed decodes 4,000 different messages, 342 B on average; the
 others repeat one message.
 
 | Benchmark | Message Size | Throughput | Latency |
 |-----------|-------------|-----------|---------|
-| Logon cold | 142 B | 1.97 GB/s | 72.2 ns/msg |
-| Logon decode | 142 B | 1.99 GB/s | 71.2 ns/msg |
-| Logon getters | 142 B | 1.45 GB/s | 98.1 ns/msg |
-| Logon groups | 253 B | 1.50 GB/s | 168.2 ns/msg |
-| Logon data | 166 B | 1.42 GB/s | 117.0 ns/msg |
-| Logon encode | 221 B | 2.68 GB/s | 82.6 ns/msg |
-| NewOrderSingle decode | 154 B | 2.11 GB/s | 73.1 ns/msg |
-| NewOrderSingle getters | 154 B | 1.13 GB/s | 136.2 ns/msg |
-| NewOrderSingle encode | 163 B | 2.69 GB/s | 60.6 ns/msg |
-| ExecutionReport decode | 245 B | 2.32 GB/s | 105.5 ns/msg |
-| ExecutionReport getters | 245 B | 1.13 GB/s | 216.1 ns/msg |
-| ExecutionReport encode | 245 B | 2.79 GB/s | 87.8 ns/msg |
-| Mixed decode | 342 B | 2.31 GB/s | 148.1 ns/msg |
+| Logon cold | 142 B | 1.99 GB/s | 71.3 ns/msg |
+| Logon decode | 142 B | 2.04 GB/s | 69.7 ns/msg |
+| Logon getters | 142 B | 1.51 GB/s | 94.3 ns/msg |
+| Logon groups | 253 B | 1.50 GB/s | 169.0 ns/msg |
+| Logon data | 166 B | 1.40 GB/s | 118.8 ns/msg |
+| Logon encode | 221 B | 2.70 GB/s | 81.7 ns/msg |
+| NewOrderSingle decode | 154 B | 2.14 GB/s | 71.9 ns/msg |
+| NewOrderSingle getters | 154 B | 1.30 GB/s | 118.2 ns/msg |
+| NewOrderSingle encode | 163 B | 2.71 GB/s | 60.1 ns/msg |
+| ExecutionReport decode | 245 B | 2.35 GB/s | 104.3 ns/msg |
+| ExecutionReport getters | 245 B | 1.39 GB/s | 176.2 ns/msg |
+| ExecutionReport encode | 245 B | 2.81 GB/s | 87.2 ns/msg |
+| Mixed decode | 342 B | 2.35 GB/s | 145.5 ns/msg |
 
 ## Code Coverage
 
