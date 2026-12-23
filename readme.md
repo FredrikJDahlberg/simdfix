@@ -268,20 +268,25 @@ Available benchmarks: `logon-cold`, `logon-hot`, `logon-getters`, `logon-groups`
 
 ### Results (Apple M1 Pro, Release build)
 
+Medians of five runs on 2026-12-23, on one core. Decode is tokenizing and validation alone; getters,
+groups and data also read the fields. Mixed decodes 4,000 different messages, 342 B on average; the
+others repeat one message.
+
 | Benchmark | Message Size | Throughput | Latency |
 |-----------|-------------|-----------|---------|
-| Logon cold | 142 B | 1.47 GB/s | 96.5 ns/msg |
-| Logon decode | 142 B | 1.50 GB/s | 94.8 ns/msg |
-| Logon getters | 142 B | 1.18 GB/s | 120.5 ns/msg |
-| Logon groups | 142 B | 1.22 GB/s | 208.0 ns/msg |
-| Logon data | 166 B | 1.08 GB/s | 153.1 ns/msg |
-| Logon encode | 142 B | 1.94 GB/s | 115.3 ns/msg |
-| NewOrderSingle decode | 154 B | 0.64 GB/s | 240.4 ns/msg |
-| NewOrderSingle getters | 154 B | 0.51 GB/s | 301.2 ns/msg |
-| NewOrderSingle encode | 154 B | 4.14 GB/s | 39.3 ns/msg |
-| ExecutionReport decode | 245 B | 1.42 GB/s | 173.1 ns/msg |
-| ExecutionReport getters | 245 B | 1.00 GB/s | 245.9 ns/msg |
-| ExecutionReport encode | 245 B | 2.39 GB/s | 102.5 ns/msg |
+| Logon cold | 142 B | 1.97 GB/s | 72.2 ns/msg |
+| Logon decode | 142 B | 1.99 GB/s | 71.2 ns/msg |
+| Logon getters | 142 B | 1.45 GB/s | 98.1 ns/msg |
+| Logon groups | 253 B | 1.50 GB/s | 168.2 ns/msg |
+| Logon data | 166 B | 1.42 GB/s | 117.0 ns/msg |
+| Logon encode | 221 B | 2.68 GB/s | 82.6 ns/msg |
+| NewOrderSingle decode | 154 B | 2.11 GB/s | 73.1 ns/msg |
+| NewOrderSingle getters | 154 B | 1.13 GB/s | 136.2 ns/msg |
+| NewOrderSingle encode | 163 B | 2.69 GB/s | 60.6 ns/msg |
+| ExecutionReport decode | 245 B | 2.32 GB/s | 105.5 ns/msg |
+| ExecutionReport getters | 245 B | 1.13 GB/s | 216.1 ns/msg |
+| ExecutionReport encode | 245 B | 2.79 GB/s | 87.8 ns/msg |
+| Mixed decode | 342 B | 2.31 GB/s | 148.1 ns/msg |
 
 ## Code Coverage
 
