@@ -55,6 +55,7 @@ before parsing).
 - **ER HOT** — hot-cache tokenization of a flat `ExecutionReport` (245 B); no getters.
 - **ER GETTERS** — as ER HOT plus all 16 `ExecutionReportDecoder` getters (orderID, clOrdID, execID, execType, ordStatus, symbol, side, orderQty, price, lastQty, lastPx, leavesQty, cumQty, avgPx, transactTime, text) — a wide mix of string, enum, integer, decimal, and timestamp fields.
 - **ER ENCODE** — encodes a flat `ExecutionReport` via `FixPayloadEncoder`/`ExecutionReportEncoder`.
+- **MIXED HOT** — tokenization of 4,000 different messages (342 B and 16 random body fields on average; the same ones on every run), no getters. The other benchmarks repeat one message, so the branch predictor learns its layout; this one shows what decoding costs when it cannot. Added after the results above: 149 ns, 2.29 GB/s on the M1 Pro.
 
 ## Changes since previous measurement (2026-07-18)
 

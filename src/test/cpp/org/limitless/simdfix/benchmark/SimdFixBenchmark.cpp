@@ -7,8 +7,12 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
+#include <random>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "org/limitless/simdfix/generated/messages/FixMessageDecoders.hpp"
 #include "org/limitless/simdfix/generated/messages/FixMessageEncoders.hpp"
@@ -731,6 +735,96 @@ static void benchEncode()
     report("LOGON ENC", duration, HOT_COUNT, encodedLength);
 }
 
+// Appends one valid message with 4-28 random body fields to buffer: tags of 1-4
+// digits and values of 1-60 characters, most of them short.
+static void appendMixedMessage(std::mt19937_64& random, std::string& buffer)
+{
+    // Not std::uniform_int_distribution, whose results differ between standard libraries.
+    const auto below = [&](const uint64_t limit) { return random() % limit; };
+    // Tags that would end the message or give the next field a length.
+    const auto isReserved = [](const uint64_t tag)
+    {
+        return (tag >= 8 && tag <= 10) || DataFields::dataTag(static_cast<uint16_t>(tag)) >= 0;
+    };
+    static constexpr std::string_view Characters = "ABCxyz 0123456789.-:/_";
+
+    std::string body = "35=D" SOH "49=SENDER" SOH "56=TARGET" SOH "34=1" SOH "52=20260613-19:26:13.959" SOH;
+    const auto fieldCount = 4 + below(25);
+    for (uint64_t field = 0; field < fieldCount; ++field)
+    {
+        uint64_t tag;
+        do
+        {
+            tag = 1 + below(below(2) == 0 ? 99 : 9999);
+        }
+        while (isReserved(tag));
+        body += std::to_string(tag) + '=';
+        const auto length = 1 + below(below(4) == 0 ? 60 : 10);
+        for (uint64_t i = 0; i < length; ++i)
+        {
+            body += Characters[below(Characters.size())];
+        }
+        body += SOH;
+    }
+
+    const auto start = buffer.size();
+    buffer += "8=FIXT.1.1" SOH "9=" + std::to_string(body.size()) + SOH + body;
+    uint32_t sum = 0;
+    for (auto i = start; i < buffer.size(); ++i)
+    {
+        sum += static_cast<uint8_t>(buffer[i]);
+    }
+    char checkSum[8];
+    std::snprintf(checkSum, sizeof(checkSum), "10=%03u" SOH, sum % 256);
+    buffer += checkSum;
+}
+
+// MIXED_HOT: decode of 4,000 different messages (tokenization only, no getters).
+// The other benchmarks repeat one message, so the branch predictor learns where
+// its fields end; here it cannot, as with live traffic.
+static void benchMixedHot()
+{
+    constexpr size_t MessageCount = 4000;
+    constexpr size_t HOT_COUNT = 400;
+
+    PayloadDecoder<Protocol::FIXT_1_1> decoder;
+    std::mt19937_64 random{7};
+    std::string buffer;
+    std::vector<size_t> offsets{0};
+    for (size_t i = 0; i < MessageCount; ++i)
+    {
+        appendMixedMessage(random, buffer);
+        offsets.push_back(buffer.size());
+    }
+    const auto message = [&](const size_t index)
+    {
+        return std::span{reinterpret_cast<const uint8_t*>(buffer.data()) + offsets[index],
+                         offsets[index + 1] - offsets[index]};
+    };
+
+    // Warms up the caches, and makes sure that whole messages are measured.
+    for (size_t i = 0; i < MessageCount; ++i)
+    {
+        if (decoder.parse(message(i)).m_status != ::Result::Success)
+        {
+            std::fprintf(stderr, "MIXED HOT: message %zu does not parse\n", i);
+            std::exit(1);
+        }
+    }
+
+    const auto duration = timer([&]
+    {
+        for (size_t iter = 0; iter < HOT_COUNT; ++iter)
+        {
+            for (size_t i = 0; i < MessageCount; ++i)
+            {
+                (void) decoder.parse(message(i));
+            }
+        }
+    });
+    report("MIXED HOT", duration, MessageCount * HOT_COUNT, buffer.size() / MessageCount);
+}
+
 struct Benchmark
 {
     std::string_view name;
@@ -750,6 +844,7 @@ static constexpr Benchmark BENCHMARKS[] = {
     {"er-hot",        benchExecutionReportHot},
     {"er-getters",    benchExecutionReportGetters},
     {"er-encode",     benchExecutionReportEncode},
+    {"mixed-hot",     benchMixedHot},
 };
 
 static void printUsage(const char* program)

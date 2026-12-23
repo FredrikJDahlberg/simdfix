@@ -264,7 +264,7 @@ Always use a Release build — Debug builds include AddressSanitizer and coverag
 ./cmake-build-release/SimdFixBenchmark logon-hot   # run a specific benchmark
 ```
 
-Available benchmarks: `logon-cold`, `logon-hot`, `logon-getters`, `logon-groups`, `logon-data`, `logon-encode`, `nos-hot`, `nos-getters`, `nos-encode`, `er-hot`, `er-getters`, `er-encode`, or `all` (default).
+Available benchmarks: `logon-cold`, `logon-hot`, `logon-getters`, `logon-groups`, `logon-data`, `logon-encode`, `nos-hot`, `nos-getters`, `nos-encode`, `er-hot`, `er-getters`, `er-encode`, `mixed-hot`, or `all` (default).
 
 ### Results (Apple M1 Pro, Release build)
 
