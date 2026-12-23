@@ -12,6 +12,23 @@
 
 namespace org::limitless::simdfix::decoder {
 
+TEST(Conversions, IsDigitsChecksEveryByte)
+{
+    for (uint32_t length = 1; length <= 20; ++length)
+    {
+        for (uint32_t bad = 0; bad < 24; ++bad)
+        {
+            for (const char byte : {'x', '/', ':', '\x01'})
+            {
+                std::string text(24, '7');
+                text[bad] = byte;
+                EXPECT_EQ(bad >= length, utils::isDigits(reinterpret_cast<const uint8_t*>(text.data()), length))
+                    << "length " << length << ", bad byte at " << bad;
+            }
+        }
+    }
+}
+
 TEST(Parse, AsciiToDecimal)
 {
     // asciiToUint64 reads 8 bytes regardless of length, so inputs need padding.

@@ -76,13 +76,23 @@ Breaking changes come with the steps to migrate.
 - Nested repeating groups: a nested group was read from the first outer entry whatever the current
   one was, and an outer entry's fields read wrongly once its nested group had been iterated.
 - `encoder/ResendEncoder.hpp` is compiled by the header check.
+- A message with more than `MaxFields` fields wrote past the decoder's token array. It is now refused
+  with the new `Result::TooManyFields`.
+- A `PayloadDecoder` used for more than one message could show a field of an earlier message in a later
+  one, or the wrong BeginString length, which failed validation against a `SessionContext`.
+- Digits before a `=` inside a value were read as a tag: `58=x44=99` gave a field 44. Only digits between
+  a SOH and a `=` are a tag now, and a tag number above 65535 no longer wraps around to another tag.
+- A few complete messages were reported as `MessageFragment`, and some incomplete ones as
+  `InvalidCheckSumTag`.
+- Generated decoders lost fields after the 128th in a message.
+- Integer and decimal getters accepted values with non-digits after the 8th digit.
+- `parse()` misread the length of a buffer of 64 KiB or more.
 
 ### Performance
 
-- Decoding is as fast as in 0.1.0 (within ±3% on the benchmarks) while skipping data fields by default:
-  a message is scanned without data-field checks, and only one that holds a data field is corrected.
-- Decoding is up to 5% faster (cold-cache Logon, ExecutionReport, repeating groups) now that the
-  per-block tag scan is inlined into the tokenizer loop.
+- Decoding is faster than before the scanner was rewritten: 16-21% for tokenizing alone, 7-21% with
+  getters, and over 40% on a mix of different messages (Apple M1 Pro). Data fields are skipped by
+  default at no extra scan.
 
 ## [0.1.0] - 2026-09-25
 

@@ -437,7 +437,7 @@ public:
      * @param index token index (must be valid)
      * @return byte length of the field's value on the wire
      */
-    [[nodiscard]] uint16_t lengthAt(const int8_t index) const
+    [[nodiscard]] uint16_t lengthAt(const int16_t index) const
     {
         return m_fields[index].m_length;
     }
@@ -449,7 +449,7 @@ public:
      * @return converted value
      */
     template <typename T>
-    [[nodiscard]] expected<T, Result> valueAt(const int8_t index) const
+    [[nodiscard]] expected<T, Result> valueAt(const int16_t index) const
     {
         const auto& field = m_fields[index];
         if constexpr (std::is_same_v<T, std::string_view>)
@@ -488,7 +488,7 @@ public:
      * @param index token index (must be valid)
      * @return converted value
      */
-    [[nodiscard]] constexpr TimestampResult timeOnlyAt(const int8_t index) const
+    [[nodiscard]] constexpr TimestampResult timeOnlyAt(const int16_t index) const
     {
         const auto& field = m_fields[index];
         const auto ms = utils::timeOnlyToMillis(m_data.data() + field.m_position, field.m_length);
@@ -504,7 +504,7 @@ public:
      * @param index token index (must be valid)
      * @return converted value
      */
-    [[nodiscard]] constexpr TimestampResult dateOnlyAt(const int8_t index) const
+    [[nodiscard]] constexpr TimestampResult dateOnlyAt(const int16_t index) const
     {
         const auto& field = m_fields[index];
         const auto ms = utils::dateOnlyToEpochUTC(m_data.data() + field.m_position, field.m_length);
@@ -522,7 +522,7 @@ public:
      * @return converted enum value
      */
     template <typename Enum>
-    [[nodiscard]] constexpr expected<Enum, Result> enumAt(const int8_t index) const
+    [[nodiscard]] constexpr expected<Enum, Result> enumAt(const int16_t index) const
     {
         const auto& field = m_fields[index];
         const auto code = std::string_view{reinterpret_cast<const char*>(m_data.data() + field.m_position), field.m_length};

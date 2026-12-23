@@ -221,12 +221,19 @@ inline constexpr uint32_t MaxDecimalChars = 20;
 
 /**
  * SWAR check that all bytes in [data, data+length) are ASCII digits ('0'-'9').
- * @param data pointer to the bytes to check
- * @param length number of bytes to validate, 1-8
+ * @param data pointer to the bytes to check; at least 8 must be readable
+ * @param length number of bytes to validate, at least 1
  * @return true if every byte is a digit
  */
-[[nodiscard]] inline bool isDigits(const uint8_t* data, const uint32_t length)
+[[nodiscard]] inline bool isDigits(const uint8_t* data, uint32_t length)
 {
+    for (; length > 8; ++data, --length)
+    {   // leaves the last 8, which the word below covers
+        if (*data < '0' || *data > '9')
+        {
+            return false;
+        }
+    }
     uint64_t word = 0;
     std::memcpy(&word, data, sizeof(word));
     const uint64_t biased = word | 0x8080808080808080ULL;

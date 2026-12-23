@@ -142,7 +142,8 @@ enum class Result
     InvalidSendingTime,
     RequiredFieldMissing,
     InvalidLength,
-    InvalidValue
+    InvalidValue,
+    TooManyFields
 };
 
 static constexpr std::string_view name(const Result value)
@@ -167,6 +168,7 @@ static constexpr std::string_view name(const Result value)
         case Result::RequiredFieldMissing: return "RequiredFieldMissing";
         case Result::InvalidLength: return "InvalidLength";
         case Result::InvalidValue: return "InvalidValue";
+        case Result::TooManyFields: return "TooManyFields";
         case Result::NullValue: return "NullValue";
         default: return "??";
     }

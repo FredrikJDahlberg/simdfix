@@ -1289,6 +1289,45 @@ TEST(MessageDecoder, InvalidUTCTimestamp)
     }
 }
 
+// Required and optional fields are found by a stored index, wherever they are.
+TEST(MessageDecoder, FieldsBeyondIndex127)
+{
+    std::string body = "35=D" SOH "49=S" SOH "56=T" SOH "34=1" SOH "52=20260613-19:26:13.959" SOH;
+    for (int i = 0; i < 150; ++i)
+    {
+        body += "9999=x" SOH;
+    }
+    body += "11=ORDER1" SOH "21=1" SOH "55=AAPL" SOH "54=1" SOH "60=20260613-19:26:13.959" SOH "38=100" SOH
+        "40=2" SOH "44=99.5" SOH;
+    std::string message = "8=FIXT.1.1" SOH "9=" + std::to_string(body.size()) + SOH + body;
+    uint32_t sum = 0;
+    for (const auto byte : message)
+    {
+        sum += static_cast<uint8_t>(byte);
+    }
+    const auto checkSum = std::to_string(sum & 0xff);
+    message += "10=" + std::string(3 - checkSum.size(), '0') + checkSum + SOH;
+
+    struct AppHandler : FixMessageHandler<AppHandler>
+    {
+        using FixMessageHandler::handle;
+        bool handled = false;
+        Result handle(NewOrderSingleDecoder& order)
+        {
+            handled = true;
+            EXPECT_EQ("ORDER1", order.clOrdID().value_or(std::string_view{}));
+            EXPECT_EQ(100U, order.orderQty().value_or(0));
+            EXPECT_TRUE(order.price().has_value());
+            return Result::Success;
+        }
+    } app;
+    const std::vector<uint8_t> buffer(message.begin(), message.end());
+    PayloadDecoder<Protocol::FIXT_1_1> decoder;
+    const auto [processed, status] = decoder.parse(Buffer{buffer.data(), buffer.size()}, app);
+    ASSERT_EQ(Result::Success, status) << name(status);
+    ASSERT_TRUE(app.handled);
+}
+
 TEST(MessageDecoder, InvalidMandatoryFields)
 {
     PayloadDecoder<Protocol::FIXT_1_1> decoder;

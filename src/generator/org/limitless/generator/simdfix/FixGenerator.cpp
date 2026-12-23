@@ -769,7 +769,7 @@ static void generateStructFields(std::ostream& out, const Record& record, const 
                     hasPrivate = true;
                 }
                 first = false;
-                out << std::format("    int8_t m_{}Index{{-1}};\n", uncap(field.m_name));
+                out << std::format("    int16_t m_{}Index{{-1}};\n", uncap(field.m_name));
             }
         }
         if (!first)
@@ -1038,7 +1038,7 @@ static void generateCheckRequired(std::ostream& out, const Record& record)
         const auto memberName = uncap(field.m_name);
         const auto errorCode = headerErrorCode(field.m_tag);
         const auto resultName = errorCode.empty() ? "RequiredFieldMissing" : std::string{errorCode};
-        out << std::format("        m_{}Index = static_cast<int8_t>(m_decoder.findIndex<{}, RecordType::Message>());\n",
+        out << std::format("        m_{}Index = static_cast<int16_t>(m_decoder.findIndex<{}, RecordType::Message>());\n",
                            memberName, field.m_tag);
         out << std::format("        if (m_{}Index < 0)\n", memberName);
         out << "        {\n";
@@ -1066,7 +1066,7 @@ static void generateCheckRequired(std::ostream& out, const Record& record)
             continue;
         }
         const auto memberName = uncap(field.m_name);
-        out << std::format("        m_{}Index = static_cast<int8_t>(m_decoder.findIndex<{}, RecordType::Message>());\n",
+        out << std::format("        m_{}Index = static_cast<int16_t>(m_decoder.findIndex<{}, RecordType::Message>());\n",
                            memberName, field.m_tag);
         if (hasLengthLimit(field.m_category) && field.m_length > 0)
         {

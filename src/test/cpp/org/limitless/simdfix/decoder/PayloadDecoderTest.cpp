@@ -3,6 +3,7 @@
 //
 
 #include <algorithm>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -548,16 +549,14 @@ static void expectDataFieldSkipped(const std::string& payload, const size_t pad)
     EXPECT_EQ(expected, tags) << "pad " << pad;
 }
 
-// The default decoder scans without data skipping, then drops the tokens made
-// from payload bytes, or rescans with data skipping if the payload ended that
-// scan early. Shifting the message a byte at a time puts the length tag, its
+// Bytes of a payload that look like fields are not. Shifting the message a byte at a time puts the length tag, its
 // value and the payload at every position within a 16-byte block.
 TEST(PayloadDecoder, DataFieldAtEveryBlockAlignment)
 {
     const std::vector<std::string> payloads{
-        "<a" SOH "35=X" SOH "58=Y" SOH "b=1>",        // tokens to drop
-        "<a" SOH "35=X" SOH "10=000" SOH "b=1>",      // ends the first scan early: rescanned
-        "x" SOH "12",                                 // digits ending the payload
+        "<a" SOH "35=X" SOH "58=Y" SOH "b=1>",
+        "<a" SOH "35=X" SOH "10=000" SOH "b=1>",
+        "x" SOH "12",
         "",
     };
     for (const auto& payload : payloads)
@@ -586,6 +585,132 @@ TEST(PayloadDecoder, DataFieldRandomPayloads)
         {
             return;
         }
+    }
+}
+
+// Tokens expected of a message made by build(), read off its bytes.
+[[nodiscard]] static std::vector<Field> layout(const std::string& message)
+{
+    std::vector<Field> fields;
+    for (size_t start = 0; start < message.size(); )
+    {
+        const size_t equals = message.find('=', start);
+        const size_t end = message.find(static_cast<char>(FieldEnd), start);
+        fields.push_back({static_cast<uint16_t>(equals + 1),
+            static_cast<uint16_t>(std::stoul(message.substr(start, equals - start))),
+            static_cast<uint16_t>(end - equals - 1)});
+        start = end + 1;
+    }
+    return fields;
+}
+
+static void expectFields(const std::vector<Field>& expected, const std::span<const Field> actual)
+{
+    ASSERT_EQ(expected.size(), actual.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+    {
+        ASSERT_EQ(expected[i].m_tag, actual[i].m_tag) << "index " << i;
+        ASSERT_EQ(expected[i].m_position, actual[i].m_position) << "tag " << expected[i].m_tag;
+        ASSERT_EQ(expected[i].m_length, actual[i].m_length) << "tag " << expected[i].m_tag;
+    }
+}
+
+// Nothing of a message may be left for the next one parsed by the same decoder,
+// and every valid message is a Success. Values hold '=' and digits, which are not
+// tags there.
+TEST(PayloadDecoder, ReusedDecoderRandomMessages)
+{
+    constexpr std::string_view Alphabet = "ABCxyz 0123456789.-:/==";
+    std::mt19937 random{7};
+    PayloadDecoder<Protocol::FIXT_1_1, NoDataFields> decoder;
+    for (int iteration = 0; iteration < 10'000; ++iteration)
+    {
+        std::vector<std::string> body{"35=D", "49=S", "56=T", "34=1"};
+        for (size_t i = 1 + random() % 24; i > 0; --i)
+        {
+            std::string value(1 + random() % (random() % 4 == 0 ? 60 : 10), ' ');
+            for (auto& byte : value)
+            {
+                byte = Alphabet[random() % Alphabet.size()];
+            }
+            body.push_back(std::to_string(11 + random() % (random() % 2 == 0 ? 89 : 65'000)) + "=" + value);
+        }
+        const auto message = build(body);
+        // Exact size, so that ASan sees a read past the end; then with another message behind it.
+        for (const auto& text : {message, message + message})
+        {
+            const std::vector<uint8_t> buffer(text.begin(), text.end());
+            const auto [processed, status] = decoder.parse(Buffer{buffer.data(), buffer.size()});
+            ASSERT_EQ(Result::Success, status) << name(status) << ", iteration " << iteration;
+            ASSERT_EQ(message.size(), processed);
+            ASSERT_NO_FATAL_FAILURE(expectFields(layout(message), decoder.fields())) << "iteration " << iteration;
+        }
+        const std::vector<uint8_t> cut(message.begin(), message.begin() + random() % message.size());
+        const auto [processed, status] = decoder.parse(Buffer{cut.data(), cut.size()});
+        ASSERT_EQ(Result::MessageFragment, status) << name(status) << ", iteration " << iteration;
+        ASSERT_EQ(0U, processed);
+    }
+}
+
+TEST(PayloadDecoder, DigitsBeforeEqualsInValueAreNotATag)
+{
+    for (size_t pad = 0; pad <= Uint8x16::Size; ++pad)
+    {
+        const auto message = build({"35=D", "49=S", "56=T", "34=1",
+            "58=" + std::string(pad, 'x') + "qty x44=99 y", "55=A"});
+        const std::vector<uint8_t> buffer(message.begin(), message.end());
+        PayloadDecoder<Protocol::FIXT_1_1> decoder;
+        ASSERT_EQ(Result::Success, decoder.parse(Buffer{buffer.data(), buffer.size()}).m_status);
+        ASSERT_NO_FATAL_FAILURE(expectFields(layout(message), decoder.fields())) << "pad " << pad;
+    }
+}
+
+// A tag number too large for a tag must not wrap around to another one (65570 -> 34).
+TEST(PayloadDecoder, OversizedTagIsNotAnotherTag)
+{
+    const auto message = build({"35=D", "49=S", "56=T", "65570=9", "58=text", "55=A"});
+    const std::vector<uint8_t> buffer(message.begin(), message.end());
+    PayloadDecoder<Protocol::FIXT_1_1> decoder;
+    ASSERT_EQ(Result::Success, decoder.parse(Buffer{buffer.data(), buffer.size()}).m_status);
+    const auto fields = decoder.fields();
+    EXPECT_EQ(fields.end(), std::ranges::find(fields, 34, &Field::m_tag));
+    EXPECT_EQ(1U, fields[4].m_length);
+}
+
+TEST(PayloadDecoder, FieldCapacity)
+{
+    // On the heap, so that ASan sees a write past the decoder.
+    const auto decoder = std::make_unique<PayloadDecoder<Protocol::FIXT_1_1>>();
+    // BeginString, BodyLength and CheckSum come on top of the body.
+    for (const size_t count : {MaxFields - 1, MaxFields, MaxFields + 1, MaxFields + 100, 10 * MaxFields})
+    {
+        std::vector<std::string> body{"35=D", "49=S", "56=T", "34=1"};
+        body.resize(count - 3, "60000=x");
+        const auto message = build(body);
+        const std::vector<uint8_t> buffer(message.begin(), message.end());
+        const auto [processed, status] = decoder->parse(Buffer{buffer.data(), buffer.size()});
+        ASSERT_EQ(count <= MaxFields ? Result::Success : Result::TooManyFields, status) << name(status);
+        ASSERT_EQ(count <= MaxFields ? message.size() : 0, processed);
+        ASSERT_LE(decoder->fields().size(), MaxFields);
+    }
+}
+
+// More than 64 KiB of messages in one buffer: the first is still found.
+TEST(PayloadDecoder, BufferLongerThanPositions)
+{
+    const auto message = build({"35=D", "49=S", "56=T", "34=1", "58=text"});
+    std::string text;
+    while (text.size() <= 0x10000 + message.size())
+    {
+        text += message;
+    }
+    for (const size_t size : {size_t{0xffff}, size_t{0x10000}, size_t{0x10001}, text.size()})
+    {
+        const std::vector<uint8_t> buffer(text.begin(), text.begin() + size);
+        PayloadDecoder<Protocol::FIXT_1_1> decoder;
+        const auto [processed, status] = decoder.parse(Buffer{buffer.data(), buffer.size()});
+        ASSERT_EQ(Result::Success, status) << size << " bytes: " << name(status);
+        ASSERT_EQ(message.size(), processed);
     }
 }
 
