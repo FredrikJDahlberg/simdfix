@@ -268,25 +268,28 @@ Available benchmarks: `logon-cold`, `logon-hot`, `logon-getters`, `logon-groups`
 
 ### Results (Apple M1 Pro, Release build)
 
-Medians of three runs on 2026-12-23, on one core. Decode is tokenizing and validation alone; getters,
-groups and data also read the fields. Mixed decodes 4,000 different messages, 342 B on average; the
-others repeat one message.
+Version 0.2.0 compared with 0.1.0 by `.github/bench-compare.sh` on 2026-12-23: medians of five
+alternating runs, on one core. Decode is tokenizing and validation alone; getters, groups and data also
+read the fields.
 
-| Benchmark | Message Size | Throughput | Latency |
-|-----------|-------------|-----------|---------|
-| Logon cold | 142 B | 1.99 GB/s | 71.3 ns/msg |
-| Logon decode | 142 B | 2.04 GB/s | 69.7 ns/msg |
-| Logon getters | 142 B | 1.51 GB/s | 94.3 ns/msg |
-| Logon groups | 253 B | 1.50 GB/s | 169.0 ns/msg |
-| Logon data | 166 B | 1.40 GB/s | 118.8 ns/msg |
-| Logon encode | 221 B | 2.70 GB/s | 81.7 ns/msg |
-| NewOrderSingle decode | 154 B | 2.14 GB/s | 71.9 ns/msg |
-| NewOrderSingle getters | 154 B | 1.30 GB/s | 118.2 ns/msg |
-| NewOrderSingle encode | 163 B | 2.71 GB/s | 60.1 ns/msg |
-| ExecutionReport decode | 245 B | 2.35 GB/s | 104.3 ns/msg |
-| ExecutionReport getters | 245 B | 1.39 GB/s | 176.2 ns/msg |
-| ExecutionReport encode | 245 B | 2.81 GB/s | 87.2 ns/msg |
-| Mixed decode | 342 B | 2.35 GB/s | 145.5 ns/msg |
+| Benchmark | Message Size | 0.1.0 | 0.2.0 | Less time | Throughput (0.2.0) |
+|-----------|-------------:|------:|------:|----------:|-----------:|
+| Logon cold | 142 B | 94.5 ns | 70.9 ns | 25% | 2.00 GB/s |
+| Logon decode | 142 B | 93.9 ns | 69.5 ns | 26% | 2.04 GB/s |
+| Logon getters | 142 B | 118.6 ns | 94.8 ns | 20% | 1.50 GB/s |
+| Logon groups | 253 B | 203.3 ns | 169.5 ns | 17% | 1.49 GB/s |
+| Logon data | 166 B | 146.4 ns | 119.2 ns | 19% | 1.39 GB/s |
+| Logon encode | 221 B | 140.1 ns | 81.5 ns | 42% | 2.71 GB/s |
+| NewOrderSingle decode | 154 B | 97.2 ns | 72.3 ns | 26% | 2.13 GB/s |
+| NewOrderSingle getters | 154 B | 155.9 ns | 118.8 ns | 24% | 1.30 GB/s |
+| NewOrderSingle encode | 163 B | 102.8 ns | 60.4 ns | 41% | 2.70 GB/s |
+| ExecutionReport decode | 245 B | 149.3 ns | 104.6 ns | 30% | 2.34 GB/s |
+| ExecutionReport getters | 245 B | 254.7 ns | 176.8 ns | 31% | 1.39 GB/s |
+| ExecutionReport encode | 245 B | 178.3 ns | 87.5 ns | 51% | 2.80 GB/s |
+| Mixed decode | 342 B | – | 145.5 ns | – | 2.35 GB/s |
+
+Mixed decodes 4,000 different messages, 342 B on average, where the others repeat one message. It is new
+in 0.2.0, so it has no figure for 0.1.0, and was measured separately (median of three runs).
 
 ## Code Coverage
 
