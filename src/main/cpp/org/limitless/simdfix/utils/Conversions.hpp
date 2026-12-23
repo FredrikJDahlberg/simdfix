@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <array>
 #include <utility>
-#include "org/limitless/simdfix/detail/ByteSwap.hpp"
 
 namespace org::limitless::simdfix::utils {
 
@@ -432,8 +431,35 @@ template <uint32_t Divisor>
 }
 
 /**
+ * Splits a value into its eight decimal digits with SWAR arithmetic.
+ * @param value value to convert, below 100'000'000
+ * @return the digits 0-9 (not ASCII), one per byte, most significant in the lowest byte
+ */
+[[nodiscard]] constexpr uint64_t eightDigits(const uint32_t value)
+{
+    // Two halves of four digits, then four pairs, then eight digits.
+    const uint64_t halves = value / 10'000 | static_cast<uint64_t>(value % 10'000) << 32;
+    const uint64_t hundreds = halves * 10'486 >> 20 & 0x0000007F0000007FULL;
+    const uint64_t pairs = hundreds | (halves - 100 * hundreds) << 16;
+    const uint64_t tens = pairs * 103 >> 10 & 0x000F000F000F000FULL;
+    return tens | (pairs - 10 * tens) << 8;
+}
+
+/**
+ * Writes value as exactly eight zero-padded decimal digits.
+ * @param value value to convert, below 100'000'000
+ * @param dst destination buffer, must have 8 writable bytes
+ */
+inline void writeEightDigits(const uint32_t value, uint8_t* dst)
+{
+    const uint64_t text = eightDigits(value) | AsciiZeros;
+    std::memcpy(dst, &text, sizeof(text));
+}
+
+/**
  * Writes the decimal ASCII representation of value (no leading zeros, "0" for
  * zero) into data starting at offset.
+ * Where data has room, eight bytes are written whatever the number of digits.
  * @param value value to convert
  * @param data destination buffer
  * @param offset byte offset within data at which to write
@@ -441,52 +467,27 @@ template <uint32_t Divisor>
  */
 inline size_t uint32ToAscii(const uint32_t value, std::span<uint8_t> data, const size_t offset)
 {
-    if (value == 0)
+    constexpr uint32_t EightDigitLimit = 100'000'000;
+    if (value >= EightDigitLimit) [[unlikely]]
     {
-        data[offset] = '0';
-        return 1;
+        const uint32_t high = value / EightDigitLimit;
+        const size_t length = uint32ToAscii(high, data, offset);
+        writeEightDigits(value - high * EightDigitLimit, data.data() + offset + length);
+        return length + 8;
     }
-
-    uint8_t buffer[10];
-    if (value < 100000)
+    const uint64_t digits = eightDigits(value);
+    // The set bit keeps the last digit of a zero.
+    const auto leadingZeros = static_cast<uint32_t>(std::countr_zero(digits | 1ULL << 56)) >> 3;
+    const uint64_t text = (digits | AsciiZeros) >> (8 * leadingZeros);
+    const size_t length = sizeof(text) - leadingZeros;
+    if (offset + sizeof(text) <= data.size()) [[likely]]
     {
-        const uint32_t d4 = fastDivide<10000>(value);
-        uint32_t reminder = value - d4 * 10000;
-        const uint32_t d3 = fastDivide<1000>(reminder);
-        reminder = reminder - d3 * 1000;
-        const uint32_t d2 = fastDivide<100>(reminder);
-        reminder = reminder - d2 * 100;
-        const uint32_t d1 = fastDivide<10>(reminder);
-        const uint32_t d0 = reminder - d1 * 10;
-
-        uint64_t packedDigits = static_cast<uint64_t>(d0) << 32 |
-                                static_cast<uint64_t>(d1) << 24 |
-                                static_cast<uint64_t>(d2) << 16 |
-                                static_cast<uint64_t>(d3) << 8  |
-                                static_cast<uint64_t>(d4) |
-                                0xFFFFFF0000000000ULL; // Sentinel high bits
-        packedDigits |= 0x0000003030303030ULL;
-        auto skippedZeros = static_cast<size_t>(std::countr_zero(packedDigits ^ 0x0000003030303030ULL) >> 3);
-        if (skippedZeros > 4) [[unlikely]]
-        {
-            skippedZeros = 4;
-        }
-        packedDigits >>= skippedZeros << 3;
-        const size_t length = 5 - skippedZeros;
-        std::memcpy(data.data() + offset, &packedDigits, length);
-        return length;
+        std::memcpy(data.data() + offset, &text, sizeof(text));
     }
-
-    uint32_t temp = value;
-    size_t index = 10;
-    while (temp > 0)
+    else
     {
-        uint32_t q = fastDivide<10>(temp);
-        buffer[--index] = static_cast<uint8_t>((temp - (q * 10)) + '0');
-        temp = q;
+        std::memcpy(data.data() + offset, &text, length);
     }
-    const size_t length = 10 - index;
-    std::memcpy(data.data() + offset, &buffer[index], length);
     return length;
 }
 
@@ -524,38 +525,11 @@ inline size_t uint64ToAscii(const uint64_t value, std::span<uint8_t> data, const
         return uint32ToAscii(static_cast<uint32_t>(value), data, offset);
     }
 
-    // Always materialize all 20 decimal digits, no data-dependent early exit.
-    uint8_t digits[24];
-    uint64_t temp = value;
-    for (int i = 19; i >= 0; --i)
-    {
-        digits[i] = static_cast<uint8_t>('0' + (temp % 10));
-        temp /= 10;
-    }
-    digits[20] = digits[21] = digits[22] = digits[23] = '1'; // non-zero sentinel
-
-    uint64_t chunk0, chunk1, chunk2;
-    std::memcpy(&chunk0, digits + 0, 8);
-    std::memcpy(&chunk1, digits + 8, 8);
-    std::memcpy(&chunk2, digits + 16, 8); // digits[16..19] + sentinel[20..23]
-
-    constexpr uint64_t Mask8 = 0x3030303030303030ULL;
-    const auto leadingZeroBytes = [](const uint64_t chunk)
-    {
-        return static_cast<size_t>(std::countl_zero(detail::byteswap(chunk ^ Mask8)) >> 3);
-    };
-
-    const size_t skip0 = leadingZeroBytes(chunk0);
-    const size_t skip1 = leadingZeroBytes(chunk1);
-    const size_t skip2 = leadingZeroBytes(chunk2);
-
-    size_t skipped = skip0 < 8 ? skip0 : 8 + (skip1 < 8 ? skip1 : 8 + skip2);
-    skipped = std::min(skipped, size_t{19}); // keep at least one digit for value == 0
-
-
-    const size_t length = 20 - skipped;
-    std::memcpy(data.data() + offset, digits + skipped, length);
-    return length;
+    constexpr uint64_t EightDigitLimit = 100'000'000;
+    const uint64_t high = value / EightDigitLimit;
+    const size_t length = uint64ToAscii(high, data, offset);
+    writeEightDigits(static_cast<uint32_t>(value - high * EightDigitLimit), data.data() + offset + length);
+    return length + 8;
 }
 
 /**
@@ -606,6 +580,16 @@ inline size_t fixedDecimalToAscii(const int64_t mantissa,
     {
         data[pos++] = '0';
         return pos - offset;
+    }
+
+    if (exponent == -8)
+    {   // FixedDecimal's scale: the fraction is always eight digits
+        constexpr uint64_t Scale = 100'000'000;
+        const uint64_t whole = magnitude / Scale;
+        pos += uint64ToAscii(whole, data, pos);
+        data[pos++] = '.';
+        writeEightDigits(static_cast<uint32_t>(magnitude - whole * Scale), data.data() + pos);
+        return pos + 8 - offset;
     }
 
     uint8_t digits[20];
@@ -691,13 +675,18 @@ inline void writeDatePrefix(const int64_t days, uint8_t* dst)
  */
 inline void writeTimeOfDay(const uint32_t msOfDay, uint8_t* dst)
 {
-    writeFixedDigits<2>(msOfDay / 3'600'000, dst);
-    dst[2] = ':';
-    writeFixedDigits<2>(msOfDay / 60'000 % 60, dst + 3);
-    dst[5] = ':';
-    writeFixedDigits<2>(msOfDay / 1'000 % 60, dst + 6);
-    dst[8] = '.';
-    writeFixedDigits<3>(msOfDay % 1'000, dst + 9);
+    const uint32_t seconds = msOfDay / 1'000;
+    const uint32_t minutes = seconds / 60;
+    const uint32_t hours = minutes / 60;
+    // "00HHMMSS" without the first two digits, then spread out to make room for the colons.
+    const uint64_t digits =
+        eightDigits(hours * 10'000 + (minutes - hours * 60) * 100 + (seconds - minutes * 60)) >> 16;
+    const uint64_t time = (digits & 0xFFFF) | (digits & 0xFFFF0000ULL) << 8 | (digits & 0xFFFF00000000ULL) << 16 |
+        0x30303A30303A3030ULL;
+    std::memcpy(dst, &time, sizeof(time));
+    // "00000sss": the last four, whose first is always 0 and becomes the point.
+    const uint32_t millis = static_cast<uint32_t>(eightDigits(msOfDay - seconds * 1'000) >> 32) | 0x3030302EU;
+    std::memcpy(dst + sizeof(time), &millis, sizeof(millis));
 }
 
 /**

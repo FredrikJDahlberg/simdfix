@@ -3,14 +3,86 @@
 //
 
 #include <array>
-#include <string_view>
 #include <chrono>
+#include <cstdio>
+#include <limits>
+#include <random>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "org/limitless/simdfix/utils/Conversions.hpp"
 
 namespace org::limitless::simdfix::decoder {
+
+// Values around every power of ten, and random ones of every size.
+[[nodiscard]] static std::vector<uint64_t> numbersOfEveryLength()
+{
+    std::vector<uint64_t> values{0, std::numeric_limits<uint32_t>::max(), std::numeric_limits<uint64_t>::max()};
+    for (const auto power : utils::PowersOf10_64)
+    {
+        values.insert(values.end(), {power - 1, power, power + 1, power * 9 / 10 * 10});
+    }
+    std::mt19937_64 random{11};
+    for (int i = 0; i < 20'000; ++i)
+    {
+        values.push_back(random() >> (random() % 64));
+    }
+    return values;
+}
+
+// Written into a buffer of exactly the number's size, so that ASan sees a write
+// past it, and into one with room, where eight bytes may be written at once.
+template <typename Write>
+static void expectWrites(const std::string& expected, Write write)
+{
+    for (const size_t room : {size_t{0}, size_t{1}, size_t{16}})
+    {
+        std::vector<uint8_t> buffer(expected.size() + room, '#');
+        const auto length = write(std::span<uint8_t>{buffer});
+        ASSERT_EQ(expected, std::string(buffer.begin(), buffer.begin() + length)) << "room " << room;
+    }
+}
+
+TEST(Conversions, NumbersOfEveryLengthToAscii)
+{
+    for (const auto value : numbersOfEveryLength())
+    {
+        ASSERT_NO_FATAL_FAILURE(expectWrites(std::to_string(value),
+            [&](const std::span<uint8_t> data) { return utils::uint64ToAscii(value, data, 0); }));
+        const auto low = static_cast<uint32_t>(value);
+        ASSERT_NO_FATAL_FAILURE(expectWrites(std::to_string(low),
+            [&](const std::span<uint8_t> data) { return utils::uint32ToAscii(low, data, 0); }));
+        const auto negative = static_cast<int64_t>(value >> 1) * -1;
+        ASSERT_NO_FATAL_FAILURE(expectWrites(std::to_string(negative),
+            [&](const std::span<uint8_t> data) { return utils::int64ToAscii(negative, data, 0); }));
+
+        // FixedDecimal's scale: at least one digit, a point and eight digits, but a bare 0 for zero.
+        auto digits = std::to_string(value >> 1);
+        digits.insert(0, digits.size() < 9 ? 9 - digits.size() : 0, '0');
+        const auto decimal = value >> 1 == 0 ? "0" : digits.substr(0, digits.size() - 8) + "." + digits.substr(digits.size() - 8);
+        ASSERT_NO_FATAL_FAILURE(expectWrites(decimal, [&](const std::span<uint8_t> data)
+            { return utils::fixedDecimalToAscii(static_cast<int64_t>(value >> 1), -8, data, 0); }));
+    }
+}
+
+TEST(Conversions, EveryTimeOfDay)
+{
+    // Every second of the day, with every millisecond along the way.
+    for (uint32_t second = 0; second < 86'400; ++second)
+    {
+        const uint32_t millis = second % 1'000;
+        std::array<uint8_t, utils::UTCTimeOnlyLength + 1> buffer{};
+        utils::writeTimeOfDay(second * 1'000 + millis, buffer.data());
+        char expected[32];
+        std::snprintf(expected, sizeof(expected), "%02u:%02u:%02u.%03u", second / 3'600, second / 60 % 60,
+            second % 60, millis);
+        ASSERT_STREQ(expected, reinterpret_cast<const char*>(buffer.data()));
+    }
+}
 
 TEST(Conversions, IsDigitsChecksEveryByte)
 {
